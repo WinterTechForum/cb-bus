@@ -440,7 +440,9 @@ object Components {
                                   if (r.endTime.isBefore(r.start))
                                     "Next Day"
                                   else
-                                    s"Wait ${r.endTime.localTime.value - r.start.localTime.value} min",
+                                    r.endTime
+                                      .between(r.start)
+                                      .humanFriendly,
                                 ),
                               )
                             case rs: RouteSegment =>
@@ -492,8 +494,6 @@ object Components {
                                       plan.copy(l = plan.l :+ newSegment)
                                   },
                                 $isLocked = isLocked.signal,
-                                $now = timeStamps,
-                                $dateLabel = dateLabel,
                                 segmentMover = Observer[Int] { dir =>
                                   isLocked.set(false)
                                   // FLIP: record positions, reorder, then on the
@@ -1034,7 +1034,7 @@ object Components {
             // Edit times - only when locked and has segments
             BottomSheet.MenuItem(
               icon = "✏️",
-              label = "Rename trip",
+              label = "Edit times",
               onClick = () => isLocked.set(false),
               hidden = !locked || !hasSegments,
             ),
@@ -1282,20 +1282,140 @@ object Components {
     )
   }
 
+  // Show the swipe-to-delete nudge only once per session, on the first segment
+  // that renders, so we teach the gesture without nagging on every render.
+  private var swipeHintShown = false
+  private def takeSwipeHint(): Boolean =
+    if (swipeHintShown) false
+    else { swipeHintShown = true; true }
+
   def RouteLegElement(
     routeSegment: RouteSegment,
     addingNewRoute: Var[Boolean],
-    scheduleSelector: Observer[Option[SelectedStopInfo]],
+    scheduleSelector: Observer[
+      Option[SelectedStopInfo],
+    ],
     legDeleter: Observer[RouteSegment],
     segmentUpdater: Observer[RouteSegment],
     segmentAppender: Observer[RouteSegment],
     $isLocked: Signal[Boolean] = Val(false),
-    $now: Signal[WallTime] = Val(WallTime("00:00")),
-    $dateLabel: Signal[String] = Val("Today"),
     segmentMover: Observer[Int] = Observer.empty,
+    // (isFirst, isLast) — disables the up / down control at the ends.
     $movePosition: Signal[(Boolean, Boolean)] = Val((true, true)),
-  ) = DepartureCard(routeSegment, $now, $dateLabel, segmentUpdater,
-    legDeleter, segmentMover, $movePosition)
+  ) = {
+    val allSegments =
+      routeSegment.routeWithTimes
+        .allRouteSegmentsWithSameStartAndStop(routeSegment)
+
+    val returnSymbols = List(
+      "↩", // Return arrow
+      "⮐", // Return symbol
+      "⟲", // Clockwise gapped circle arrow
+      "🔄", // Clockwise arrows
+      "⇄", // Left right arrow
+      "⇋", // Left right wave arrow
+      "↺", // Anticlockwise open circle arrow
+      "⮌", // Clockwise top semicircle arrow
+    )
+
+    val offsetPx: Var[Double] = Var(0.0)
+
+    val (swipeModifier, allowVerticalDrag) =
+      TouchControls.swipeToDelete(
+        deleteTriggerRatio = 0.35,
+        minTriggerPx = 100.0,
+        offsetPx = offsetPx,
+        onDelete = () => legDeleter.onNext(routeSegment),
+        $isLocked = $isLocked,
+      )
+
+    val (wheelElement, selectedValue) =
+      ScrollingWheel.ScrollingWheel(
+        allSegments,
+        item =>
+          div(
+            item.s.t.toDumbAmericanString + "→" + item.e.t.toDumbAmericanString,
+          ),
+        0,
+        Some(routeSegment),
+        allowVerticalDrag,
+        $isLocked,
+      )
+
+    // One-time onboarding nudge (per session). The same value drives both the
+    // row's slide and the delete zone's reveal so they animate in lockstep —
+    // otherwise the row peeks over a plain white background and the clue never
+    // shows *what* the swipe does.
+    val showSwipeHint = takeSwipeHint()
+
+    div(
+      cls := "plan-segments",
+      // Red delete affordance, revealed behind the row as it slides away under a
+      // swipe; brightens and switches its label once past the delete threshold.
+      div(
+        cls := "plan-segments_delete-reveal",
+        cls.toggle("plan-segments_delete-reveal--armed") <--
+          offsetPx.signal.map(px => Math.abs(px) >= 120),
+        // Peek reveal is animated entirely in CSS so it stays in sync with the
+        // row's slide; the opacity binding below only governs real swipes.
+        cls.toggle("plan-segments_delete-reveal--peek") := showSwipeHint,
+        styleProp("opacity") <--
+          offsetPx.signal.map(px => Math.min(1.0, Math.abs(px) / 120.0).toString),
+        // Trash icon sits at the trailing edge so it (a non-color indicator, for
+        // colorblind users) is the first thing revealed as the row slides away.
+        span(
+          cls := "delete-reveal_label",
+          child.text <-- offsetPx.signal.map(px =>
+            if (Math.abs(px) >= 120) "Release to delete" else "Swipe to delete",
+          ),
+        ),
+        span(cls := "delete-reveal_icon", "🗑"),
+      ),
+      // Slidable content
+      div(
+        cls := "plan-segments_row",
+        // One-time nudge (per session) that peeks the delete zone to teach the
+        // swipe gesture without permanent clutter.
+        cls.toggle("plan-segments_row--peek") := showSwipeHint,
+        styleProp("transform") <-- offsetPx.signal.map(px =>
+          if (px >= 0) s"translateX(-${px}px)"
+          else s"translateX(${-px}px)",
+        ),
+        // Touch handlers for swipe-to-reveal (lock-aware via $isLocked signal)
+        swipeModifier,
+        div(
+          cls := "plan-segments_left",
+          div(
+            s"${routeSegment.start.l.name} → ${routeSegment.end.l.name}",
+          ),
+          selectedValue --> segmentUpdater, // TODO Eventually this should be restored
+          wheelElement,
+        ),
+        // Reorder controls: shift this leg up/down; re-times the whole chain.
+        div(
+          cls := "plan-segments_reorder",
+          display <-- $isLocked.map(locked => if (locked) "none" else "flex"),
+          button(
+            cls := "reorder-btn",
+            "▲",
+            disabled <-- $movePosition.map(_._1),
+            onClick.stopPropagation --> Observer { _ =>
+              segmentMover.onNext(-1)
+            },
+          ),
+          button(
+            cls := "reorder-btn",
+            "▼",
+            disabled <-- $movePosition.map(_._2),
+            onClick.stopPropagation --> Observer { _ =>
+              segmentMover.onNext(1)
+            },
+          ),
+        ),
+      ),
+    )
+
+  }
 
   def animatedButton(
     text: String,

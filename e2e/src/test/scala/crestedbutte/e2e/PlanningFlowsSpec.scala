@@ -72,10 +72,14 @@ object PlanningFlowsSpec extends ZIOSpecDefault:
 
         def legLabels: List[String] =
           page
-            .querySelectorAll(".departure-route")
+            .querySelectorAll(".plan-segments_left")
             .asScala
             .toList
-            .map(_.textContent().trim)
+            .map(el =>
+              Option(el.querySelector("div"))
+                .map(_.textContent().trim)
+                .getOrElse(""),
+            )
 
         val before = legLabels
 
@@ -83,7 +87,8 @@ object PlanningFlowsSpec extends ZIOSpecDefault:
         page
           .locator(".plan-segments")
           .first()
-          .getByText("Move down")
+          .locator("button.reorder-btn")
+          .nth(1)
           .click()
 
         // For two legs, moving the first down swaps their order.

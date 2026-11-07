@@ -8,6 +8,25 @@ object MobileOfflineSpec extends ZIOSpecDefault {
   private def draft(page: Page): String =
     page.evaluate("() => localStorage.getItem('draft:v1')").toString
 
+  private def draftPlan(page: Page): String =
+    page.evaluate("() => JSON.stringify(JSON.parse(localStorage.getItem('draft:v1')).plan)").toString
+
+  /** Drag the first segment's time wheel up by one 60px slot, slowly enough to
+    * avoid momentum, so it settles on the next departure. */
+  private def advanceWheel(page: Page): Unit =
+    val box = page.locator(".plan-segments .scrolling-wheel").first().boundingBox()
+    val x = box.x + box.width / 2
+    val y = box.y + box.height / 2
+    page.mouse().move(x, y)
+    page.mouse().down()
+    (1 to 12).foreach { i =>
+      page.mouse().move(x, y - i * 5)
+      page.waitForTimeout(30)
+    }
+    page.waitForTimeout(150)
+    page.mouse().up()
+    page.waitForTimeout(600)
+
   def spec = suite("mobile trips offline")(
     test("first visit downloads the shell and restores an unnamed draft at a new offline URL") {
       withApp { (page, baseUrl) =>
@@ -20,7 +39,7 @@ object MobileOfflineSpec extends ZIOSpecDefault {
         page.navigate(s"$baseUrl/index.html?time=10:00&unvisited=offline")
         page.waitForSelector(PlannedSegment)
         val restored = draft(page)
-        val stillEditable = page.getByText("Change time").isVisible
+        val stillEditable = page.locator(".plan-segments .scrolling-wheel").first().isVisible
         assertTrue(before == restored, plannedSegmentCount(page) == 1, stillEditable)
       }
     },
@@ -32,31 +51,31 @@ object MobileOfflineSpec extends ZIOSpecDefault {
         page.locator(".bottom-bar-name-input").fill("Commute")
         page.locator(".bottom-bar-save-btn").click()
         val saved = page.evaluate("() => localStorage.getItem('savedplan:' + localStorage.getItem('current:savedplanid'))").toString
-        page.getByText("Change time").click()
-        page.locator(".departure-select").selectOption("12:20")
-        page.getByText("Use this departure").click()
+        val original = draftPlan(page)
+        page.locator(".bottom-bar-menu-btn").click()
+        page.getByText("Edit times").click() // unlock the saved trip's wheels
+        advanceWheel(page)
         val edited = draft(page)
         navigate(page, baseUrl)
         page.waitForSelector(PlannedSegment)
         val templateUnchanged = page.evaluate("() => localStorage.getItem('savedplan:' + localStorage.getItem('current:savedplanid'))").toString == saved
-        assertTrue(draft(page) == edited, templateUnchanged,
-          page.locator(".departure-times").innerText().contains("12:20"))
+        assertTrue(draftPlan(page) != original, draft(page) == edited, templateUnchanged)
       }
     },
     test("use now retimes a saved ride and leaves saved data alone until Save") {
       withApp { (page, baseUrl) =>
         loadSelector(page, baseUrl)
         planSingleSegment(page)
-        page.getByText("Change time").click()
-        page.locator(".departure-select").selectOption("12:20")
-        page.getByText("Use this departure").click()
+        val earliest = draftPlan(page)
+        advanceWheel(page)
+        val later = draftPlan(page)
         page.locator(".bottom-bar-name--tappable").click()
         page.locator(".bottom-bar-name-input").fill("Afternoon")
         page.locator(".bottom-bar-save-btn").click()
         val saved = page.evaluate("() => localStorage.getItem('savedplan:' + localStorage.getItem('current:savedplanid'))").toString
         page.getByText("Use this trip now").click()
         val unchanged = page.evaluate("() => localStorage.getItem('savedplan:' + localStorage.getItem('current:savedplanid'))").toString == saved
-        assertTrue(unchanged, page.locator(".departure-times").innerText().contains("10:20"))
+        assertTrue(later != earliest, unchanged, draftPlan(page) == earliest)
       }
     },
     test("damaged current-plan data does not erase saved trips") {
