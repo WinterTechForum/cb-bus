@@ -291,7 +291,7 @@ object RTA {
         .plus(Location.FourWayUphill, 5.minutes)
         .plus(Location.MountaineerSquare, 8.minutes)
 
-    // Spring/Summer schedule beginning April 6, 2026
+    // Winter 2026-27 schedule
     val normalRouteWithTimes =
       RouteWithTimes.sched(
         Northbound.componentName,
@@ -300,11 +300,15 @@ object RTA {
         "5:21 AM",
         "5:51 AM",
         "6:21 AM",
-        "6:56 AM",
+        "6:36 AM",
+        "6:51 AM",
+        "7:06 AM",
         "7:26 AM",
         "7:56 AM",
         "8:26 AM",
-        "9:01 AM",
+        "8:41 AM",
+        "8:56 AM",
+        "9:11 AM",
         "9:31 AM",
         "10:01 AM",
         "10:31 AM",
@@ -312,24 +316,28 @@ object RTA {
         "11:36 AM",
         "12:06 PM",
         "12:36 PM",
-        "1:06 PM",
+        "12:51 PM",
+        "1:21 PM",
         "1:41 PM",
         "2:11 PM",
-        "2:41 PM",
+        "2:26 PM",
+        "2:56 PM",
         "3:11 PM",
+        "3:26 PM",
         "3:46 PM",
         "4:16 PM",
-        "4:46 PM",
-        "5:16 PM",
-        "5:46 PM",
-        "6:16 PM",
-        "6:51 PM",
-        "7:21 PM",
-        "7:51 PM",
-        "8:21 PM",
-        "8:56 PM",
-        "9:26 PM",
-        "9:56 PM",
+        "4:31 PM",
+        "5:01 PM",
+        "5:31 PM",
+        "6:01 PM",
+        "6:36 PM",
+        "7:06 PM",
+        "7:36 PM",
+        "8:06 PM",
+        "8:41 PM",
+        "9:11 PM",
+        "9:41 PM",
+        "10:11 PM",
       )
 
     val fullSchedule = NamedRoute(
@@ -341,7 +349,13 @@ object RTA {
   object Southbound {
     val componentName = RouteName("Rta Southbound")
 
-    // Spring/Summer schedule beginning April 6, 2026
+    // Trips that arrive in Gunnison after the last northbound departure.
+    // These buses finish the night at Spencer & Hwy 135.
+    // Must be defined before normalRouteWithTimes, which uses it.
+    private val endOfNightDepartures: Set[WallTime] =
+      Set("10:00 PM", "10:30 PM", "11:00 PM", "11:30 PM").map(WallTime(_))
+
+    // Winter 2026-27 schedule
     val normalRouteWithTimes =
       RouteWithTimes.sched(
         Southbound.componentName,
@@ -350,11 +364,15 @@ object RTA {
         "6:40 AM",
         "7:10 AM",
         "7:40 AM",
-        "8:15 AM",
+        "7:55 AM",
+        "8:10 AM",
+        "8:25 AM",
         "8:45 AM",
         "9:15 AM",
         "9:45 AM",
-        "10:20 AM",
+        "10:00 AM",
+        "10:15 AM",
+        "10:30 AM",
         "10:50 AM",
         "11:20 AM",
         "11:50 AM",
@@ -362,22 +380,26 @@ object RTA {
         "12:55 PM",
         "1:25 PM",
         "1:55 PM",
-        "2:25 PM",
+        "2:10 PM",
+        "2:40 PM",
         "3:00 PM",
         "3:30 PM",
-        "4:00 PM",
+        "3:45 PM",
+        "4:15 PM",
         "4:30 PM",
+        "4:45 PM",
         "5:05 PM",
         "5:35 PM",
-        "6:05 PM",
-        "6:35 PM",
-        "7:05 PM",
-        "7:35 PM",
-        "8:10 PM",
-        "8:40 PM",
-        "9:10 PM",
-        "9:40 PM",
-        "10:20 PM",
+        "5:50 PM",
+        "6:20 PM",
+        "6:50 PM",
+        "7:20 PM",
+        "7:55 PM",
+        "8:25 PM",
+        "8:55 PM",
+        "9:25 PM",
+        "10:00 PM",
+        "10:30 PM",
         "11:00 PM",
         "11:30 PM",
       )
@@ -385,7 +407,9 @@ object RTA {
     def constructNormalRoute(
       routeLeg: RouteLeg,
     ): RouteLeg = {
-      val basicRoute =
+      // Southbound buses continue past the Rec Center through Gunnison
+      // and into a northbound loop.
+      val throughGunnison =
         routeLeg
           .plus(Location.FourwayGunnison, 8.minutes)
           .plus(Location.Riverbend, 2.minutes)
@@ -395,7 +419,6 @@ object RTA {
           .plus(Location.Almont, 14.minutes)
           .plus(Location.OhioCreek, 8.minutes)
           .plus(Location.TallTexan, 1.minutes)
-          // TODO What to do here for the weird off-set times?
           .plus(Location.RecCenter, 3.minutes)
           .plus(Location.GunnisonLibrary, 3.minutes)
           .plus(Location.GunnisonCommunitySchools, 1.minutes)
@@ -405,46 +428,10 @@ object RTA {
           .plus(Location.Western, 2.minutes)
           .plus(Location.DenverAndHighwayOneThirtyFive, 3.minutes)
 
-      val (recCenterStop, recCenterIndex) =
-        basicRoute.stops.zipWithIndex
-          .find(_._1.l == Location.RecCenter)
-          .getOrElse(
-            throw new Exception("Could not find RecCenter?!"),
-          )
-      if (
-        Northbound.fullSchedule.routeWithTimes.legs
-          .exists(leg => leg.stops.contains(recCenterStop))
-      ) basicRoute
-      else {
-        // TODO There is still weirdness here in how the time is reported.
-        //  If you get on at Tall Texan, heading south, you might arrive a few minutes later than advertised.
-        //  This is incorrect, but it's a lesser evil than having someone show up at the rec center 5 minutes late to catch the bus that leaves from there.
-        //  It's just part of the weirdness of the RTA schedule.
-        val (stopsBeforeRecCenter, stopsAfterRecCenter) =
-          basicRoute.stops.splitAt(
-            recCenterIndex,
-          ) // TODO Check off-by-1 issues
-
-        val shiftedStops =
-          stopsAfterRecCenter.map(locationWithTime =>
-            locationWithTime.copy(t =
-              locationWithTime.t.plusMinutes(-5),
-            ),
-          )
-
-        val updatedStops: Seq[LocationWithTime] =
-          stopsBeforeRecCenter ++ shiftedStops
-
-        RouteLeg(
-          updatedStops,
-          RouteName("Rta Southbound"),
-        ).getOrElse(
-          throw new Exception(
-            "No idea wtf happened with this RouteLeg",
-          ),
-        )
-
-      }
+      if (endOfNightDepartures.contains(routeLeg.head.t))
+        throughGunnison
+          .plus(Location.SpencerAndHighwayOneThirtyFive, 2.minutes)
+      else throughGunnison
     }
 
     val fullSchedule = NamedRoute(
